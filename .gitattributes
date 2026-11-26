@@ -1,0 +1,31 @@
+# Treat source and configuration files as text.
+* text=auto
+
+# Normalize line endings for C++ and build/configuration files.
+*.h   text eol=lf
+*.hpp text eol=lf
+*.cpp text eol=lf
+*.c   text eol=lf
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
+*.md  text eol=lf
+*.txt text eol=lf
+
+# Keep Windows scripts with Windows line endings.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Assets and compiled files are binary.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.bmp binary
+*.ttf binary
+*.otf binary
+*.ico binary
+*.exe binary
+*.dll binary
+*.lib binary
+*.a binary
+*.o binary
+*.obj binary
