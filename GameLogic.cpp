@@ -30,7 +30,7 @@ void Game::startLevel(int level) {
     if(level<0 || level>=3) return;
     currentLevel=level;
     moves=levels[level].moves;
-    score=collected=chestProgress=0;
+    score=collected=0;
     won=lost=false;
 
     // Не оставляем совпадения на стартовом поле.
@@ -85,16 +85,29 @@ std::vector<Game::Match> Game::findMatches() const {
         }
     }
 
-    // Одноцветный прямоугольник 3x2 -> прогресс сундука.
-    for(int y=0;y<ROWS-1;y++) for(int x=0;x<COLS-2;x++) {
-        bool ok=true;
-        for(int dy=0;dy<2;dy++) for(int dx=0;dx<3;dx++)
-            if(!sameColor(x,y,x+dx,y+dy)) ok=false;
-        if(ok) {
-            Match m; m.rectangle=true;
-            for(int dy=0;dy<2;dy++) for(int dx=0;dx<3;dx++)
-                m.cells.push_back({x+dx,y+dy});
-            result.push_back(m);
+    // Г-образная комбинация 3x3: две стороны по три клетки, общая угловая клетка одна.
+    for(int y=0;y<ROWS;y++) for(int x=0;x<COLS;x++) {
+        if(x+2<COLS && y+2<ROWS && sameColor(x,y,x+1,y) && sameColor(x,y,x+2,y) && sameColor(x,y,x,y+1) && sameColor(x,y,x,y+2)) { Match m; m.reward=BRUSH; m.cells={{x,y},{x+1,y},{x+2,y},{x,y+1},{x,y+2}}; result.push_back(m); }
+        if(x-2>=0 && y+2<ROWS && sameColor(x,y,x-1,y) && sameColor(x,y,x-2,y) && sameColor(x,y,x,y+1) && sameColor(x,y,x,y+2)) { Match m; m.reward=BRUSH; m.cells={{x,y},{x-1,y},{x-2,y},{x,y+1},{x,y+2}}; result.push_back(m); }
+        if(x+2<COLS && y-2>=0 && sameColor(x,y,x+1,y) && sameColor(x,y,x+2,y) && sameColor(x,y,x,y-1) && sameColor(x,y,x,y-2)) { Match m; m.reward=BRUSH; m.cells={{x,y},{x+1,y},{x+2,y},{x,y-1},{x,y-2}}; result.push_back(m); }
+        if(x-2>=0 && y-2>=0 && sameColor(x,y,x-1,y) && sameColor(x,y,x-2,y) && sameColor(x,y,x,y-1) && sameColor(x,y,x,y-2)) { Match m; m.reward=BRUSH; m.cells={{x,y},{x-1,y},{x-2,y},{x,y-1},{x,y-2}}; result.push_back(m); }
+    }
+
+    // Пять одинаковых фишек подряд в любом направлении -> сундук.
+    const int directions[4][2]={{1,0},{0,1},{1,1},{1,-1}};
+    for(int y=0;y<ROWS;y++) for(int x=0;x<COLS;x++) {
+        for(const auto& direction:directions) {
+            const int dx=direction[0], dy=direction[1];
+            const int endX=x+4*dx, endY=y+4*dy;
+            if(!inside(endX,endY)) continue;
+            bool ok=true;
+            for(int i=1;i<5;i++)
+                if(!sameColor(x,y,x+i*dx,y+i*dy)) ok=false;
+            if(ok) {
+                Match m; m.reward=CHEST;
+                for(int i=0;i<5;i++) m.cells.push_back({x+i*dx,y+i*dy});
+                result.push_back(m);
+            }
         }
     }
     return result;
@@ -102,21 +115,17 @@ std::vector<Game::Match> Game::findMatches() const {
 
 void Game::processMatches(const std::vector<Match>& matches,int rewardX,int rewardY) {
     std::vector<Pos> cells;
-    bool bomb=false, hammer=false, rectangle=false;
+    bool bomb=false, hammer=false, brush=false, chest=false;
 
     for(const auto& m:matches) {
         bomb |= m.reward==BOMB;
         hammer |= m.reward==HAMMER;
-        rectangle |= m.rectangle;
+        brush |= m.reward==BRUSH;
+        chest |= m.reward==CHEST;
         for(auto [x,y]:m.cells) addCell(cells,x,y);
     }
 
-    if(rectangle) chestProgress++;
-    Bonus reward = bomb ? BOMB : (hammer ? HAMMER : NONE);
-    if(chestProgress>=2) {
-        chestProgress-=2;
-        reward=CHEST;
-    }
+    Bonus reward = chest ? CHEST : (bomb ? BOMB : (hammer ? HAMMER : (brush ? BRUSH : NONE)));
 
     for(auto [x,y]:cells) {
         int c=board[y][x].color;
@@ -217,6 +226,13 @@ bool Game::useHammer(int hx,int hy,int tx,int ty) {
     board[hy][hx]={-1,NONE};
     settle();
     return true;
+}
+
+bool Game::useBrush(int bx,int by,int tx,int ty,int color) {
+    if(won || lost || moves<=0 || !inside(bx,by) || !inside(tx,ty) || (bx==tx && by==ty) || color<0 || color>4 || board[by][bx].bonus!=BRUSH || board[ty][tx].color<0) return false;
+    --moves; board[by][bx]={-1,NONE}; board[ty][tx].color=color;
+    auto matches=findMatches(); if(!matches.empty()) processMatches(matches,tx,ty);
+    settle(); return true;
 }
 
 bool Game::openChest(int x,int y) {
