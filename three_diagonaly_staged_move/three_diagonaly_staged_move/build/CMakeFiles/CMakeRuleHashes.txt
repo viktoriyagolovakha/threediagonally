@@ -1,2 +1,0 @@
-# Hashes of file build rules.
-c8b157f76a5a2dc2393d985d7d21d78a EmbeddedAssets.cpp
