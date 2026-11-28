@@ -56,7 +56,7 @@ if(CMAKE_CXX_LINK_PIE_SUPPORTED)
 endif()
 
 if(MSVC)
-    target_compile_options(three_diagonaly PRIVATE /GS)
+    target_compile_options(three_diagonaly PRIVATE /GS /utf-8)
     target_link_options(three_diagonaly PRIVATE /DYNAMICBASE /NXCOMPAT)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     target_compile_options(three_diagonaly PRIVATE -fstack-protector-strong)
@@ -67,11 +67,22 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     endif()
 endif()
 
+get_target_property(sfml_library_type SFML::Graphics TYPE)
+if(WIN32 AND sfml_library_type STREQUAL "SHARED_LIBRARY")
+    add_custom_command(TARGET three_diagonaly POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_FILE:SFML::Graphics>"
+                "$<TARGET_FILE:SFML::Window>"
+                "$<TARGET_FILE:SFML::System>"
+                "$<TARGET_FILE_DIR:three_diagonaly>"
+        VERBATIM
+    )
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     option(GAME_MACOS_HARDENED_RUNTIME "Sign the macOS executable with Hardened Runtime" ON)
     if(GAME_MACOS_HARDENED_RUNTIME)
         set(signing_args --force --sign - --options runtime --timestamp=none)
-        get_target_property(sfml_library_type SFML::Graphics TYPE)
         if(sfml_library_type STREQUAL "SHARED_LIBRARY")
             # Homebrew's shared libraries do not share the game's signing identity.
             set(sfml_entitlements "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SharedSFML.entitlements")

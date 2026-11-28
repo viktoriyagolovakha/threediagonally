@@ -40,6 +40,20 @@ cmake --build build -j4
 ./build/three_diagonaly
 ```
 
+### Windows x64
+
+1. Установи [Visual Studio 2022](https://learn.microsoft.com/en-us/visualstudio/releases/2022/release-history#evergreen-bootstrappers) с компонентами «Разработка классических приложений на C++» и «Средства CMake для C++ в Windows».
+2. Скачай [SFML 3.0.2 для Visual C++ 17 (2022), 64-bit](https://www.sfml-dev.org/files/SFML-3.0.2-windows-vc17-64-bit.zip) и распакуй так, чтобы файл `SFMLConfig.cmake` находился в `C:\SFML-3.0.2\lib\cmake\SFML`.
+3. В Developer PowerShell for VS 2022 перейди в папку проекта с `CMakeLists.txt` и выполни команды ниже.
+
+```powershell
+cmake -S . -B build-windows -G "Visual Studio 17 2022" -A x64 "-DSFML_DIR=C:/SFML-3.0.2/lib/cmake/SFML"
+cmake --build build-windows --config Release
+.\build-windows\Release\three_diagonaly.exe
+```
+
+Сборка автоматически помещает DLL SFML рядом с `three_diagonaly.exe`. Готовую игру можно открыть двойным щелчком в папке `build-windows\Release`.
+
 ## Шрифт
 
 Программа использует системный Arial на macOS и Windows или DejaVu Sans на Linux.

@@ -47,6 +47,32 @@ static constexpr std::array<Resolution,5> resolutions{{
     {800,700}, {1024,768}, {1280,720}, {1600,900}, {1920,1080}
 }};
 
+struct LevelTheme {
+    sf::Color glass;
+    sf::Color rim;
+    sf::Color button;
+    int gem;
+};
+
+static constexpr std::array<LevelTheme, 5> levelThemes{{
+    {{48, 16, 34, 224}, {224, 116, 119, 220}, {121, 29, 57}, 0},
+    {{10, 48, 39, 226}, {104, 205, 146, 220}, {14, 99, 71}, 2},
+    {{35, 22, 63, 227}, {175, 133, 234, 225}, {85, 45, 139}, 4},
+    {{66, 39, 20, 226}, {235, 185, 104, 225}, {137, 79, 22}, 3},
+    {{12, 40, 69, 227}, {109, 205, 239, 225}, {23, 74, 141}, 1}
+}};
+
+static constexpr sf::FloatRect menuPlay{{144.f, 245.f}, {280.f, 52.f}};
+static constexpr sf::FloatRect menuSettings{{144.f, 315.f}, {280.f, 52.f}};
+static constexpr sf::FloatRect menuExit{{144.f, 385.f}, {280.f, 52.f}};
+static constexpr sf::FloatRect levelPlay{{144.f, 480.f}, {280.f, 52.f}};
+static constexpr sf::FloatRect levelBack{{144.f, 545.f}, {280.f, 48.f}};
+static constexpr std::array<sf::FloatRect, 5> levelButtons{{
+    {{44.f, 245.f}, {145.f, 54.f}}, {{211.f, 245.f}, {145.f, 54.f}},
+    {{378.f, 245.f}, {145.f, 54.f}}, {{127.f, 310.f}, {145.f, 54.f}},
+    {{294.f, 310.f}, {145.f, 54.f}}
+}};
+
 void updateGameView(sf::RenderWindow& window) {
     const sf::Vector2u size = window.getSize();
     if (size.x == 0 || size.y == 0) return;
@@ -117,9 +143,9 @@ void drawText(sf::RenderWindow& window, sf::Font& font,
 }
 
 void drawCenteredText(sf::RenderWindow& window, sf::Font& font,
-                      const std::string& value, float centerX, float y,
+                      std::string_view value, float centerX, float y,
                       unsigned size, sf::Color color=sf::Color::White,
-                      std::uint32_t style=sf::Text::Regular) {
+                      std::uint32_t style=sf::Text::Regular, float outline=0.f) {
     sf::Text text(font, sf::String::fromUtf8(value.begin(), value.end()), size);
     text.setStyle(style);
     const sf::FloatRect bounds = text.getLocalBounds();
@@ -127,6 +153,10 @@ void drawCenteredText(sf::RenderWindow& window, sf::Font& font,
                     bounds.position.y + bounds.size.y / 2.f});
     text.setPosition({centerX, y});
     text.setFillColor(color);
+    if (outline > 0.f) {
+        text.setOutlineColor({6, 12, 25, 248});
+        text.setOutlineThickness(outline);
+    }
     window.draw(text);
 }
 
@@ -251,6 +281,202 @@ void drawGlow(sf::RenderWindow& window, sf::Vector2f center, float radius, sf::C
     window.draw(glow);
 }
 
+sf::Color mixColor(sf::Color from, sf::Color to, float amount) {
+    const auto mix = [amount](std::uint8_t a, std::uint8_t b) {
+        return static_cast<std::uint8_t>(a + (b - a) * amount);
+    };
+    return {mix(from.r, to.r), mix(from.g, to.g), mix(from.b, to.b), mix(from.a, to.a)};
+}
+
+void drawLevelButton(sf::RenderWindow& window, sf::Font& font, const sf::FloatRect& bounds,
+                     const std::string& label, const LevelTheme& theme,
+                     const sf::Texture& gem, bool selected) {
+    constexpr std::size_t sides = 8;
+    const bool hover = window.hasFocus() &&
+        bounds.contains(window.mapPixelToCoords(sf::Mouse::getPosition(window)));
+    const sf::Color highlight = withAlpha(theme.rim, 255.f);
+    const sf::Color ink{14, 16, 34};
+    const sf::Color base = mixColor(theme.button, highlight, hover ? 0.18f : (selected ? 0.09f : 0.f));
+    const sf::Color edge = selected ? sf::Color(255, 232, 170)
+        : mixColor(highlight, sf::Color::White, hover ? 0.48f : 0.15f);
+    const auto cutCorners = [](sf::Vector2f size, float cut) {
+        return std::array<sf::Vector2f, sides>{{
+            {cut, 0.f}, {size.x - cut, 0.f}, {size.x, cut}, {size.x, size.y - cut},
+            {size.x - cut, size.y}, {cut, size.y}, {0.f, size.y - cut}, {0.f, cut}
+        }};
+    };
+
+    constexpr sf::Vector2f inset{5.f, 5.f};
+    auto outer = cutCorners(bounds.size, 13.f);
+    auto inner = cutCorners(bounds.size - 2.f * inset, 9.f);
+    sf::ConvexShape silhouette(sides);
+    for (std::size_t i = 0; i < sides; ++i) {
+        silhouette.setPoint(i, outer[i]);
+        outer[i] += bounds.position;
+        inner[i] += bounds.position + inset;
+    }
+    silhouette.setPosition(bounds.position + sf::Vector2f{0.f, 5.f});
+    silhouette.setFillColor({0, 0, 0, 140});
+    window.draw(silhouette);
+    silhouette.setPosition(bounds.position);
+    silhouette.setFillColor(ink);
+    silhouette.setOutlineColor(edge);
+    silhouette.setOutlineThickness(selected || hover ? 1.8f : 1.f);
+    window.draw(silhouette);
+
+    const std::array<float, sides> bevelLight{{0.56f, 0.36f, 0.16f, -0.34f, -0.51f, -0.27f, 0.22f, 0.62f}};
+    sf::VertexArray bevel(sf::PrimitiveType::Triangles, sides * 6);
+    for (std::size_t i = 0; i < sides; ++i) {
+        const std::size_t next = (i + 1) % sides;
+        const std::size_t vertex = i * 6;
+        const float light = bevelLight[i];
+        const auto outerColor = mixColor(base, light >= 0.f ? highlight : ink, std::abs(light));
+        const auto innerColor = mixColor(outerColor, ink, 0.24f);
+        bevel[vertex]     = {outer[i], outerColor};
+        bevel[vertex + 1] = {outer[next], outerColor};
+        bevel[vertex + 2] = {inner[next], innerColor};
+        bevel[vertex + 3] = {outer[i], outerColor};
+        bevel[vertex + 4] = {inner[next], innerColor};
+        bevel[vertex + 5] = {inner[i], innerColor};
+    }
+    window.draw(bevel);
+
+    const auto center = bounds.getCenter();
+    sf::VertexArray face(sf::PrimitiveType::TriangleFan, sides + 2);
+    face[0] = {center, base};
+    for (std::size_t i = 0; i <= sides; ++i) {
+        const auto point = inner[i % sides];
+        const bool top = point.y < center.y;
+        face[i + 1] = {point, mixColor(base, top ? highlight : ink, top ? 0.28f : 0.45f)};
+    }
+    window.draw(face);
+
+    const sf::Vector2f icon{bounds.position.x + 22.f, center.y};
+    drawGlow(window, icon, 20.f, withAlpha(highlight, hover ? 155.f : 98.f));
+    drawSprite(window, gem, icon, 29.f);
+    drawCenteredText(window, font, label, center.x + 10.f, center.y,
+                     14, {255, 248, 228}, sf::Text::Bold);
+
+    if (selected) {
+        sf::CircleShape marker(4.f, 4);
+        marker.setOrigin({4.f, 4.f});
+        marker.setPosition(bounds.position + sf::Vector2f{bounds.size.x - 13.f, 13.f});
+        marker.setFillColor(edge);
+        window.draw(marker);
+    }
+}
+
+void drawCrystalButton(sf::RenderWindow& window, sf::Font& font, const sf::FloatRect& bounds,
+                       const LevelTheme& theme, std::optional<float> hoverTime, std::string_view label) {
+    const bool hover = hoverTime.has_value();
+    const sf::Color gem = tileColors[theme.gem];
+    const sf::Color light = mixColor(gem, sf::Color::White, hover ? 0.57f : 0.36f);
+    const sf::Color shadow{7, 11, 28};
+    const sf::Color base = mixColor(theme.button, gem, hover ? 0.57f : 0.39f);
+
+    sf::RectangleShape shadowShape(bounds.size + sf::Vector2f{4.f, 4.f});
+    shadowShape.setPosition(bounds.position + sf::Vector2f{-2.f, 5.f});
+    shadowShape.setFillColor({1, 3, 12, 175});
+    window.draw(shadowShape);
+    sf::RectangleShape frame(bounds.size);
+    frame.setPosition(bounds.position);
+    frame.setFillColor(shadow);
+    frame.setOutlineColor(withAlpha(light, hover ? 243.f : 175.f));
+    frame.setOutlineThickness(hover ? 1.9f : 1.f);
+    window.draw(frame);
+
+    constexpr std::size_t sides = 8;
+    constexpr std::array<sf::Vector2f, sides> edge{{
+        {0.f, 0.f}, {0.47f, 0.f}, {1.f, 0.f}, {1.f, 0.38f},
+        {1.f, 1.f}, {0.55f, 1.f}, {0.f, 1.f}, {0.f, 0.62f}
+    }};
+    constexpr std::array<sf::Vector2f, sides> table{{
+        {0.15f, 0.27f}, {0.43f, 0.19f}, {0.83f, 0.24f}, {0.93f, 0.50f},
+        {0.83f, 0.73f}, {0.59f, 0.81f}, {0.16f, 0.74f}, {0.073f, 0.49f}
+    }};
+    constexpr std::array<float, sides> bevelLight{{0.91f, 0.25f, 0.76f, -0.35f, -0.70f, 0.36f, -0.34f, 0.94f}};
+    constexpr std::array<float, sides> tableLight{{0.60f, 0.16f, 0.36f, -0.08f, 0.39f, -0.43f, -0.08f, 0.17f}};
+    const auto point = [&](sf::Vector2f uv) {
+        return bounds.position + sf::Vector2f{uv.x * bounds.size.x, uv.y * bounds.size.y};
+    };
+    const auto insetPoint = [&](sf::Vector2f uv) {
+        return point(uv) + sf::Vector2f{(1.f - 2.f * uv.x) * 2.f, (1.f - 2.f * uv.y) * 2.f};
+    };
+    const auto shade = [&](float amount) {
+        return mixColor(base, amount >= 0.f ? light : shadow, std::abs(amount));
+    };
+
+    std::array<sf::Vertex, sides * 6> bevel;
+    std::array<sf::Vertex, sides + 2> face;
+    face[0] = {point({0.51f, 0.48f}), mixColor(base, shadow, 0.54f)};
+    for (std::size_t i = 0; i < sides; ++i) {
+        const std::size_t next = (i + 1) % sides;
+        const std::size_t vertex = i * 6;
+        const auto outer = shade(bevelLight[i]);
+        const auto inner = mixColor(outer, shade(tableLight[i]), 0.63f);
+        bevel[vertex]     = {insetPoint(edge[i]), outer};
+        bevel[vertex + 1] = {insetPoint(edge[next]), outer};
+        bevel[vertex + 2] = {point(table[next]), inner};
+        bevel[vertex + 3] = {insetPoint(edge[i]), outer};
+        bevel[vertex + 4] = {point(table[next]), inner};
+        bevel[vertex + 5] = {point(table[i]), inner};
+        face[i + 1] = {point(table[i]), shade(tableLight[i])};
+    }
+    face.back() = face[1];
+    window.draw(bevel.data(), bevel.size(), sf::PrimitiveType::Triangles);
+    window.draw(face.data(), face.size(), sf::PrimitiveType::TriangleFan);
+
+    const auto drawGlint = [&](sf::Vector2f center, float size, sf::Color color) {
+        const auto clear = withAlpha(color, 0.f);
+        const auto near = withAlpha(color, color.a * 0.72f);
+        const std::array<sf::Vertex, 10> reflection{{
+            {center, color},
+            {center + sf::Vector2f{-size, 0.f}, clear},
+            {center + sf::Vector2f{-1.4f, -1.4f}, near},
+            {center + sf::Vector2f{0.f, -size * 0.77f}, clear},
+            {center + sf::Vector2f{1.4f, -1.4f}, near},
+            {center + sf::Vector2f{size, 0.f}, clear},
+            {center + sf::Vector2f{1.4f, 1.4f}, near},
+            {center + sf::Vector2f{0.f, size * 0.77f}, clear},
+            {center + sf::Vector2f{-1.4f, 1.4f}, near},
+            {center + sf::Vector2f{-size, 0.f}, clear}
+        }};
+        drawGlow(window, center, size * 0.78f, withAlpha(color, color.a * 0.37f));
+        window.draw(reflection.data(), reflection.size(), sf::PrimitiveType::TriangleFan);
+    };
+    const auto whiteLight = mixColor(light, sf::Color::White, 0.74f);
+    drawGlint(point(table[0]), 13.f, withAlpha(whiteLight, hover ? 255.f : 233.f));
+    drawGlint(point(table[4]), 8.f, withAlpha(mixColor(whiteLight, gold, 0.27f), hover ? 229.f : 175.f));
+
+    if (hoverTime && *hoverTime < 0.68f) {
+        const float progress = *hoverTime / 0.68f;
+        const float x = 0.11f + progress * 0.78f;
+        const auto sheen = withAlpha(whiteLight, 88.f * std::sin(progress * PI));
+        const auto clear = withAlpha(sheen, 0.f);
+        constexpr float halfWidth = 0.052f;
+        constexpr float slant = 0.045f;
+        const std::array<sf::Vertex, 6> sweep{{
+            {point({x + slant - halfWidth, 0.07f}), clear}, {point({x - slant - halfWidth, 0.93f}), clear},
+            {point({x + slant, 0.07f}), sheen}, {point({x - slant, 0.93f}), sheen},
+            {point({x + slant + halfWidth, 0.07f}), clear}, {point({x - slant + halfWidth, 0.93f}), clear}
+        }};
+        window.draw(sweep.data(), sweep.size(), sf::PrimitiveType::TriangleStrip);
+    }
+
+    const auto glint = withAlpha(whiteLight, hover ? 210.f : 150.f);
+    const auto clear = withAlpha(glint, 0.f);
+    const std::array<sf::Vertex, 6> polish{{
+        {point({0.022f, 0.064f}), clear}, {point({0.022f, 0.094f}), clear},
+        {point({0.18f, 0.064f}), glint}, {point({0.18f, 0.094f}), clear},
+        {point({0.59f, 0.064f}), clear}, {point({0.59f, 0.094f}), clear}
+    }};
+    window.draw(polish.data(), polish.size(), sf::PrimitiveType::TriangleStrip);
+
+    const auto center = bounds.getCenter();
+    drawCenteredText(window, font, label, center.x, center.y, 17,
+                     {255, 250, 232}, sf::Text::Bold, 1.4f);
+}
+
 void drawBurst(sf::RenderWindow& window, sf::Vector2f center, sf::Color accent,
                float progress, float radius, int count) {
     if (progress < 0.f || progress >= 1.f) return;
@@ -373,8 +599,9 @@ int main() {
     auto drawGem = [&](int color, sf::Vector2f center, float size,
                        std::uint8_t alpha=255, float rotation=0.f) {
         if (color < 0 || color >= static_cast<int>(gemTextures.size())) return;
-        if (gemTextures[color].getSize().x != 0) {
-            drawSprite(window, gemTextures[color], center, size, alpha, rotation);
+        const auto& texture = gemTextures[color];
+        if (texture.getSize().x != 0) {
+            drawSprite(window, texture, center, size, alpha, rotation);
         } else {
             const float radius = size * 0.38f;
             sf::CircleShape fallback(radius, 6);
@@ -404,6 +631,8 @@ int main() {
     std::array<std::array<bool, COLS>, ROWS> animatedCells{};
     sf::Clock animationClock;
     sf::Clock sceneClock;
+    const sf::FloatRect* hoveredCrystal = nullptr;
+    float crystalHoverStarted = 0.f;
     std::optional<BonusEffect> bonusEffect;
     bool animationActive = false;
     bool resolveSwapAfterAnimation = false;
@@ -589,31 +818,34 @@ int main() {
                 continue;
             }
             if (!gameStarted) {
+                if (!leftClick) continue;
                 if (levelSelectOpen) {
-                    if (hit(44,245,145,54)) selectedLevel = 0;
-                    else if (hit(211,245,145,54)) selectedLevel = 1;
-                    else if (hit(378,245,145,54)) selectedLevel = 2;
-                    else if (hit(127,310,145,54)) selectedLevel = 3;
-                    else if (hit(294,310,145,54)) selectedLevel = 4;
-                    else if (hit(144,480,280,52) && selectedLevel >= 0) {
+                    if (selectedLevel >= 0 && levelPlay.contains(logical)) {
                         game.startLevel(selectedLevel);
                         gameStarted = true;
                         levelSelectOpen = false;
                         selectedLevel = -1;
                         resetInteraction();
                         message = "Выбери две соседние фишки, чтобы поменять их местами.";
-                    } else if (hit(144,545,280,48)) {
+                    } else if (levelBack.contains(logical)) {
                         levelSelectOpen = false;
                         selectedLevel = -1;
+                    } else {
+                        for (std::size_t i = 0; i < levelButtons.size(); ++i) {
+                            if (levelButtons[i].contains(logical)) {
+                                selectedLevel = static_cast<int>(i);
+                                break;
+                            }
+                        }
                     }
                 } else {
-                    if (hit(144,245,280,52)) {
+                    if (menuPlay.contains(logical)) {
                         levelSelectOpen = true;
                         selectedLevel = -1;
-                    } else if (hit(144,315,280,52)) {
+                    } else if (menuSettings.contains(logical)) {
                         settingsOpen = true;
                         settingsFullscreen = fullscreen;
-                    } else if (hit(144,385,280,52)) {
+                    } else if (menuExit.contains(logical)) {
                         window.close();
                         break;
                     }
@@ -826,29 +1058,33 @@ int main() {
             window.setView(gameView);
         };
 
+        const sf::FloatRect* crystalUnderPointer = nullptr;
         if (!gameStarted) {
+            const bool menuFocused = window.hasFocus() && !settingsOpen;
+            const auto pointer = window.mapPixelToCoords(sf::Mouse::getPosition(window));
+            const auto crystalButton = [&](const sf::FloatRect& bounds, std::string_view label,
+                                           const LevelTheme& theme) {
+                std::optional<float> hoverTime;
+                if (menuFocused && bounds.contains(pointer)) {
+                    crystalUnderPointer = &bounds;
+                    if (hoveredCrystal != crystalUnderPointer) crystalHoverStarted = sceneTime;
+                    hoverTime = sceneTime - crystalHoverStarted;
+                }
+                drawCrystalButton(window, font, bounds, theme, hoverTime, label);
+            };
             if (levelSelectOpen) {
+                drawPanel(window, {64.f, 48.f}, {440.f, 80.f}, {9, 17, 33, 247}, gold, 17.f);
+                drawCenteredText(window, heading, "Три в диагональ", WIDTH/2.f, 88.f, 37, gold);
                 drawPanel(window, {27.f, 139.f}, {514.f, 470.f}, {12, 22, 39, 229}, panelRim, 22.f);
-                drawCenteredText(window, heading, "Три в диагональ", WIDTH/2.f, 91.f, 37, gold);
                 drawCenteredText(window, heading, "Выбери уровень", WIDTH/2.f, 193.f, 25);
-                const std::array<sf::Vector2i, 5> levelButtons{{
-                    {44,245}, {211,245}, {378,245}, {127,310}, {294,310}
-                }};
                 for (int i = 0; i < static_cast<int>(levelButtons.size()); ++i) {
-                    const auto position = levelButtons[i];
-                    const bool active = selectedLevel == i;
-                    drawButton(window, font, position.x, position.y, 145, 54,
-                               "УРОВЕНЬ " + std::to_string(i + 1),
-                               active ? primaryButton : secondaryButton);
-                    if (active) {
-                        sf::RectangleShape underline({58.f, 2.f});
-                        underline.setPosition({position.x + 43.5f, position.y + 45.f});
-                        underline.setFillColor(gold);
-                        window.draw(underline);
-                    }
+                    const auto& theme = levelThemes[i];
+                    drawLevelButton(window, font, levelButtons[i], "УРОВЕНЬ " + std::to_string(i + 1),
+                                    theme, gemTextures[theme.gem], selectedLevel == i);
                 }
                 if (selectedLevel >= 0) {
-                    drawPanel(window, {96.f, 372.f}, {376.f, 94.f}, {11, 19, 33, 235}, {105, 116, 139, 135}, 10.f);
+                    const auto& theme = levelThemes[selectedLevel];
+                    drawPanel(window, {96.f, 372.f}, {376.f, 94.f}, {11, 19, 33, 235}, theme.rim, 10.f);
                     drawCenteredText(window, font, "Цели уровня", WIDTH/2.f, 386.f, 14, gold, sf::Text::Bold);
                     const char* colorNames[] = {"красных","синих","зелёных","жёлтых","фиолетовых"};
                     int goalLine = 0;
@@ -862,24 +1098,24 @@ int main() {
                     }
                     drawCenteredText(window, font, std::to_string(game.getLevelMoves(selectedLevel)) +
                                      " ходов", 410.f, 422.f, 15, gold);
-                    drawButton(window, font, 144, 480, 280, 52, "НАЧАТЬ ИГРУ", primaryButton);
+                    crystalButton(levelPlay, "НАЧАТЬ ИГРУ", theme);
                 }
-                drawButton(window, font, 144, 545, 280, 48, "НАЗАД", secondaryButton);
+                crystalButton(levelBack, "НАЗАД", levelThemes[4]);
             } else {
-                drawPanel(window, {80.f, 76.f}, {408.f, 391.f}, {10, 20, 38, 217}, panelRim, 24.f);
-                const sf::Vector2f emblem{WIDTH / 2.f, 122.f + std::sin(sceneTime * 2.f) * 3.f};
+                drawPanel(window, {46.f, 68.f}, {476.f, 405.f}, {10, 20, 38, 217}, panelRim, 24.f);
+                const sf::Vector2f emblem{WIDTH / 2.f, 121.f + std::sin(sceneTime * 2.f) * 3.f};
                 drawGlow(window, emblem, 54.f, {57, 217, 198, 100});
                 drawGem(1, emblem + sf::Vector2f{-28.f, 8.f}, 32.f);
                 drawGem(4, emblem + sf::Vector2f{28.f, 8.f}, 32.f);
                 drawGem(3, emblem, 57.f);
-                drawCenteredText(window, heading, "Три в диагональ", WIDTH/2.f, 185.f, 42, gold);
+                drawCenteredText(window, heading, "Три в диагональ", WIDTH/2.f, 182.f, 40, gold);
                 sf::RectangleShape rule({150.f, 1.f});
                 rule.setPosition({WIDTH / 2.f - 75.f, 218.f});
                 rule.setFillColor(panelRim);
                 window.draw(rule);
-                drawButton(window, font, 144, 245, 280, 52, "НАЧАТЬ ИГРУ", primaryButton);
-                drawButton(window, font, 144, 315, 280, 52, "НАСТРОЙКИ", secondaryButton);
-                drawButton(window, font, 144, 385, 280, 52, "ВЫХОД", {56, 36, 58});
+                crystalButton(menuPlay, "НАЧАТЬ ИГРУ", levelThemes[1]);
+                crystalButton(menuSettings, "НАСТРОЙКИ", levelThemes[4]);
+                crystalButton(menuExit, "ВЫХОД", levelThemes[0]);
             }
         } else {
             const Tile* movingBombCompanion =
@@ -887,15 +1123,7 @@ int main() {
             const auto isBombCompanion = [&](const Tile& tile) {
                 return movingBombCompanion && movingBombCompanion->id == tile.id;
             };
-            struct BoardTheme { sf::Color glass; sf::Color rim; };
-            const std::array<BoardTheme, 5> boardThemes{{
-                {{48, 16, 34, 224}, {224, 116, 119, 220}},
-                {{10, 48, 39, 226}, {104, 205, 146, 220}},
-                {{35, 22, 63, 227}, {175, 133, 234, 225}},
-                {{66, 39, 20, 226}, {235, 185, 104, 225}},
-                {{12, 40, 69, 227}, {109, 205, 239, 225}}
-            }};
-            const auto& theme = boardThemes[levelIndex];
+            const auto& theme = levelThemes[levelIndex];
             drawPanel(window, {10.f, 126.f}, {548.f, 444.f}, theme.glass, theme.rim, 19.f);
             for (int y = 0; y < ROWS; ++y) {
                 for (int x = 0; x < COLS; ++x) {
@@ -1103,6 +1331,7 @@ int main() {
             drawCenteredText(window, font, "Esc — закрыть настройки", WIDTH/2.f, 428.f, 13, mutedText);
         }
 
+        hoveredCrystal = crystalUnderPointer;
         window.display();
     }
     return 0;
