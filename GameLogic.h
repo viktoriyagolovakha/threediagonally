@@ -20,8 +20,7 @@ struct Tile {
 
 struct Level {
     int moves;
-    int target;
-    int targetColor; // -1 = любой цвет
+    std::array<int,5> targets; // требуемое количество фишек каждого цвета
 };
 
 class Game {
@@ -30,6 +29,7 @@ public:
     void startLevel(int level);
     bool swapTiles(int x1, int y1, int x2, int y2);
     bool useBomb(int x, int y);
+    bool moveBomb(int bombX, int bombY, int targetX, int targetY);
     bool useHammer(int hammerX, int hammerY, int targetX, int targetY);
     bool useBrush(int brushX, int brushY, int targetX, int targetY, int color);
     bool openChest(int x, int y);
@@ -41,8 +41,15 @@ public:
     int getScore() const { return score; }
     int getMoves() const { return moves; }
     int getCollected() const { return collected; }
+    int getCollectedColor(int color) const { return color>=0 && color<5 ? collectedByColor[color] : 0; }
     int getLevel() const { return currentLevel + 1; }
-    int getTarget() const { return levels[currentLevel].target; }
+    int getTarget() const;
+    int getLevelTarget(int level) const;
+    int getLevelMoves(int level) const { return level>=0 && level<static_cast<int>(levels.size()) ? levels[level].moves : 0; }
+    int getLevelTargetColor(int) const { return -2; } // цели задаются отдельно для цветов
+    int getLevelColorTarget(int level, int color) const { return level>=0 && level<static_cast<int>(levels.size()) && color>=0 && color<5 ? levels[level].targets[color] : 0; }
+    int getColorTarget(int color) const { return levels[currentLevel].targets[color]; }
+    int getLastChestReward() const { return lastChestReward; }
     const Tile& getTile(int x, int y) const { return board[y][x]; }
 
 private:
@@ -53,11 +60,21 @@ private:
     };
 
     std::array<std::array<Tile,COLS>,ROWS> board{};
-    // Цели снижены с учётом меньшего поля 10x8 и пяти цветов.
-    std::array<Level,3> levels{{{30,18,-1},{25,22,1},{22,25,-1}}};
+    // Цели по двум цветам на каждом уровне.
+    // Цвета: 0 красный, 1 синий, 2 зелёный, 3 жёлтый, 4 фиолетовый.
+    std::array<Level,5> levels{{
+        // Сложность растёт: целей становится больше, а ходов — меньше.
+        {40, {{25,30,0,0,0}}},
+        {38, {{0,0,30,35,0}}},
+        {36, {{35,0,0,0,40}}},
+        {34, {{40,0,0,45,0}}},
+        {32, {{0,45,0,0,50}}}
+    }};
     std::mt19937 rng;
     int currentLevel=0, moves=0, score=0, collected=0;
+    std::array<int,5> collectedByColor{};
     bool won=false, lost=false;
+    int lastChestReward=-1; // 0: -3 хода, 1: -100 очков, 2: +250 очков, 3: +3 хода
 
     int randomColor();
     bool inside(int x,int y) const;
@@ -68,4 +85,5 @@ private:
     void gravity();
     void settle();
     void checkGameState();
+    void detonateBomb(int x, int y);
 };

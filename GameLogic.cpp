@@ -27,11 +27,13 @@ void Game::addCell(std::vector<Pos>& cells,int x,int y) const {
 }
 
 void Game::startLevel(int level) {
-    if(level<0 || level>=3) return;
+    if(level<0 || level>=static_cast<int>(levels.size())) return;
     currentLevel=level;
     moves=levels[level].moves;
     score=collected=0;
+    collectedByColor.fill(0);
     won=lost=false;
+    lastChestReward=-1;
 
     // Не оставляем совпадения на стартовом поле.
     // При пяти цветах поле 10x8 обычно генерируется за несколько попыток.
@@ -40,6 +42,19 @@ void Game::startLevel(int level) {
             for(int x=0;x<COLS;x++)
                 board[y][x]={randomColor(),NONE};
     } while(!findMatches().empty());
+}
+
+int Game::getTarget() const {
+    int total=0;
+    for(int amount: levels[currentLevel].targets) total+=amount;
+    return total;
+}
+
+int Game::getLevelTarget(int level) const {
+    if(level<0 || level>=static_cast<int>(levels.size())) return 0;
+    int total=0;
+    for(int amount: levels[level].targets) total+=amount;
+    return total;
 }
 
 std::vector<Game::Match> Game::findMatches() const {
@@ -130,8 +145,8 @@ void Game::processMatches(const std::vector<Match>& matches,int rewardX,int rewa
     for(auto [x,y]:cells) {
         int c=board[y][x].color;
         if(c>=0) {
-            if(levels[currentLevel].targetColor==-1 ||
-               c==levels[currentLevel].targetColor) collected++;
+            collected++;
+            collectedByColor[c]++;
             score+=10;
         }
         board[y][x]={-1,NONE};
@@ -166,7 +181,10 @@ void Game::settle() {
 }
 
 void Game::checkGameState() {
-    won=collected>=levels[currentLevel].target;
+    won=true;
+    for(int color=0;color<5;color++)
+        if(collectedByColor[color] < levels[currentLevel].targets[color])
+            won=false;
     lost=(moves<=0 && !won);
 }
 
@@ -192,6 +210,22 @@ bool Game::useBomb(int x,int y) {
        board[y][x].bonus!=BOMB) return false;
 
     --moves;
+    detonateBomb(x,y);
+    return true;
+}
+
+bool Game::moveBomb(int bombX,int bombY,int targetX,int targetY) {
+    if(won || lost || moves<=0 || !inside(bombX,bombY) ||
+       !inside(targetX,targetY) || board[bombY][bombX].bonus!=BOMB ||
+       std::abs(bombX-targetX)+std::abs(bombY-targetY)!=1) return false;
+
+    std::swap(board[bombY][bombX],board[targetY][targetX]);
+    --moves;
+    detonateBomb(targetX,targetY);
+    return true;
+}
+
+void Game::detonateBomb(int x,int y) {
     std::vector<Pos> cells;
     for(int i=-1;i<=1;i++) {
         if(inside(x+i,y)) addCell(cells,x+i,y);
@@ -200,15 +234,14 @@ bool Game::useBomb(int x,int y) {
     for(auto [cx,cy]:cells) {
         int c=board[cy][cx].color;
         if(c>=0) {
-            if(levels[currentLevel].targetColor==-1 ||
-               c==levels[currentLevel].targetColor) collected++;
+            collected++;
+            collectedByColor[c]++;
             score+=10;
         }
         board[cy][cx]={-1,NONE};
     }
     score+=50;
     settle();
-    return true;
 }
 
 bool Game::useHammer(int hx,int hy,int tx,int ty) {
@@ -218,8 +251,8 @@ bool Game::useHammer(int hx,int hy,int tx,int ty) {
     --moves;
     int c=board[ty][tx].color;
     if(c>=0) {
-        if(levels[currentLevel].targetColor==-1 ||
-           c==levels[currentLevel].targetColor) collected++;
+        collected++;
+        collectedByColor[c]++;
         score+=10;
     }
     board[ty][tx]={-1,NONE};
@@ -242,6 +275,7 @@ bool Game::openChest(int x,int y) {
     --moves;
     board[y][x]={-1,NONE};
     int r=std::uniform_int_distribution<int>(0,3)(rng);
+    lastChestReward=r;
     switch(r) {
         case 0: moves=std::max(0,moves-3); break;
         case 1: score=std::max(0,score-100); break;
@@ -257,7 +291,7 @@ bool Game::skipChest(int x,int y) {
 }
 
 bool Game::nextLevel() {
-    if(!won || currentLevel>=2) return false;
+    if(!won || currentLevel>=static_cast<int>(levels.size())-1) return false;
     startLevel(currentLevel+1);
     return true;
 }

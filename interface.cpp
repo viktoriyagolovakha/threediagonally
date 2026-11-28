@@ -53,21 +53,33 @@ void updateGameView(sf::RenderWindow& window) {
 void createGameWindow(sf::RenderWindow& window, bool fullscreen,
                       std::size_t resolutionIndex) {
     const Resolution resolution = resolutions[resolutionIndex];
-    const sf::VideoMode mode = fullscreen
-        ? sf::VideoMode::getDesktopMode()
-        : sf::VideoMode({resolution.width, resolution.height});
+    const sf::Vector2u desktopSize = sf::VideoMode::getDesktopMode().size;
 
     if (fullscreen) {
-        window.create(mode, "Три в диагональ", sf::State::Fullscreen);
+        window.create(sf::VideoMode::getDesktopMode(), "Три в диагональ",
+                      sf::State::Fullscreen);
     } else {
-        window.create(mode, "Три в диагональ",
+        // Leave room for the Windows title bar, borders and taskbar.
+        // SFML's video mode describes the client area, not the outer window.
+        constexpr unsigned horizontalMargin = 24;
+        constexpr unsigned verticalMargin = 100;
+        const unsigned maxClientWidth = desktopSize.x > horizontalMargin
+            ? desktopSize.x - horizontalMargin : desktopSize.x;
+        const unsigned maxClientHeight = desktopSize.y > verticalMargin
+            ? desktopSize.y - verticalMargin : desktopSize.y;
+        const unsigned clientWidth = std::min(resolution.width, maxClientWidth);
+        const unsigned clientHeight = std::min(resolution.height, maxClientHeight);
+
+        window.create(sf::VideoMode({clientWidth, clientHeight}),
+                      "Три в диагональ",
                       sf::Style::Titlebar | sf::Style::Close | sf::Style::Resize);
-        const sf::Vector2u desktopSize = sf::VideoMode::getDesktopMode().size;
-        const sf::Vector2u windowSize = window.getSize();
-        const int x = (static_cast<int>(desktopSize.x) -
-                       static_cast<int>(windowSize.x)) / 2;
-        const int y = (static_cast<int>(desktopSize.y) -
-                       static_cast<int>(windowSize.y)) / 2;
+
+        const sf::Vector2u actualSize = window.getSize();
+        const int x = std::max(0, (static_cast<int>(desktopSize.x) -
+                                   static_cast<int>(actualSize.x)) / 2);
+        // A little extra space at the bottom keeps the taskbar unobstructed.
+        const int y = std::max(0, (static_cast<int>(desktopSize.y) -
+                                   static_cast<int>(actualSize.y) - 48) / 2);
         window.setPosition({x, y});
     }
     window.setFramerateLimit(60);
@@ -81,6 +93,41 @@ void drawText(sf::RenderWindow& window, sf::Font& font,
     text.setPosition({x,y});
     text.setFillColor(color);
     window.draw(text);
+}
+
+void drawCenteredText(sf::RenderWindow& window, sf::Font& font,
+                      const std::string& value, float centerX, float y,
+                      unsigned size, sf::Color color=sf::Color::White) {
+    sf::Text text(font, sf::String::fromUtf8(value.begin(), value.end()), size);
+    const sf::FloatRect bounds = text.getLocalBounds();
+    text.setOrigin({bounds.position.x + bounds.size.x / 2.f,
+                    bounds.position.y + bounds.size.y / 2.f});
+    text.setPosition({centerX, y});
+    text.setFillColor(color);
+    window.draw(text);
+}
+
+void drawButton(sf::RenderWindow& window, sf::Font& font,
+                float x, float y, float width, float height,
+                const std::string& label, sf::Color fill) {
+    sf::RectangleShape button({width, height});
+    button.setPosition({x, y});
+    button.setFillColor(fill);
+    button.setOutlineThickness(2.f);
+    button.setOutlineColor(sf::Color(150, 165, 205));
+    window.draw(button);
+
+    sf::Text text(font, sf::String::fromUtf8(label.begin(), label.end()), 17);
+    const sf::FloatRect bounds = text.getLocalBounds();
+    text.setOrigin({bounds.position.x + bounds.size.x / 2.f,
+                    bounds.position.y + bounds.size.y / 2.f});
+    text.setPosition({x + width / 2.f, y + height / 2.f});
+    text.setFillColor(sf::Color::White);
+    window.draw(text);
+}
+
+bool insideButton(int x, int y, int bx, int by, int width, int height) {
+    return x >= bx && x <= bx + width && y >= by && y <= by + height;
 }
 
 int main() {
@@ -98,6 +145,9 @@ int main() {
     }
 
     Game game;
+    bool gameStarted = false;
+    bool levelSelectOpen = false;
+    int selectedLevel = -1;
     sf::Vector2i selected(-1,-1);
     bool hammerMode=false;
     bool brushMode=false;
@@ -131,6 +181,8 @@ int main() {
                 }
                 if(key->code==sf::Keyboard::Key::Escape) {
                     if(settingsOpen) settingsOpen=false;
+                    else if(gameStarted) gameStarted=false;
+                    else if(levelSelectOpen) levelSelectOpen=false;
                     selected={-1,-1};
                     hammerMode=chestChoice=false;
                     brushMode=brushColorChoice=false;
@@ -148,10 +200,86 @@ int main() {
                 int mx=static_cast<int>(logicalMouse.x);
                 int my=static_cast<int>(logicalMouse.y);
 
-                // Кнопка настроек находится в правой части верхней панели.
-                if(!settingsOpen && mx>=390 && mx<=550 && my>=8 && my<=42) {
+                // Главное меню и выбор уровня.
+                if(!gameStarted && !settingsOpen) {
+                    if(levelSelectOpen) {
+                        if(insideButton(mx,my,44,245,145,54)) {
+                            selectedLevel=0;
+                        } else if(insideButton(mx,my,211,245,145,54)) {
+                            selectedLevel=1;
+                        } else if(insideButton(mx,my,378,245,145,54)) {
+                            selectedLevel=2;
+                        } else if(insideButton(mx,my,127,310,145,54)) {
+                            selectedLevel=3;
+                        } else if(insideButton(mx,my,294,310,145,54)) {
+                            selectedLevel=4;
+                        } else if(insideButton(mx,my,144,480,280,52) && selectedLevel>=0) {
+                            game.startLevel(selectedLevel);
+                            gameStarted=true;
+                            levelSelectOpen=false;
+                            selectedLevel=-1;
+                            selected={-1,-1};
+                            hammerMode=chestChoice=false;
+                            brushMode=brushColorChoice=false;
+                            brushColor=-1;
+                            message="Удачной игры!";
+                        } else if(insideButton(mx,my,144,545,280,48)) {
+                            levelSelectOpen=false;
+                            selectedLevel=-1;
+                        }
+                    } else {
+                        if(insideButton(mx,my,144,245,280,52)) {
+                            levelSelectOpen=true;
+                        } else if(insideButton(mx,my,144,315,280,52)) {
+                            settingsOpen=true;
+                            settingsFullscreen=fullscreen;
+                        } else if(insideButton(mx,my,144,385,280,52)) {
+                            window.close();
+                        }
+                    }
+                    continue;
+                }
+
+                // Кнопки после завершения уровня или поражения.
+                if(gameStarted && (game.isWon() || game.isLost()) && !settingsOpen) {
+                    if(game.isWon() && game.getLevel()<5 &&
+                       insideButton(mx,my,84,350,400,48)) {
+                        game.nextLevel();
+                        selected={-1,-1};
+                        hammerMode=chestChoice=false;
+                        brushMode=brushColorChoice=false;
+                        brushColor=-1;
+                        message="Следующий уровень!";
+                    } else if(game.isLost() &&
+                              insideButton(mx,my,84,350,400,48)) {
+                        game.startLevel(game.getLevel()-1);
+                        selected={-1,-1};
+                        hammerMode=chestChoice=false;
+                        brushMode=brushColorChoice=false;
+                        brushColor=-1;
+                        message="Уровень начат заново.";
+                    } else if(insideButton(mx,my,84,410,400,48)) {
+                        gameStarted=false;
+                        settingsOpen=false;
+                        selected={-1,-1};
+                    }
+                    continue;
+                }
+
+                // Кнопки настроек и возврата в главное меню доступны на каждом уровне.
+                if(!settingsOpen && mx>=335 && mx<=445 && my>=8 && my<=42) {
                     settingsOpen=true;
                     settingsFullscreen=fullscreen;
+                    continue;
+                }
+                if(!settingsOpen && mx>=455 && mx<=545 && my>=8 && my<=42) {
+                    gameStarted=false;
+                    levelSelectOpen=false;
+                    selected={-1,-1};
+                    hammerMode=chestChoice=false;
+                    brushMode=brushColorChoice=false;
+                    brushColor=-1;
+                    chestChoice=false;
                     continue;
                 }
 
@@ -182,8 +310,15 @@ int main() {
                 if(chestChoice) {
                     if(my>=97 && my<=130) {
                         if(mx>=LEFT && mx<LEFT+180) {
-                            if(game.openChest(pendingChest.x,pendingChest.y))
-                                message="Сундук открыт!"; 
+                            if(game.openChest(pendingChest.x,pendingChest.y)) {
+                                switch(game.getLastChestReward()) {
+                                    case 0: message="Из сундука выпало: -3 хода!"; break;
+                                    case 1: message="Из сундука выпало: -100 очков!"; break;
+                                    case 2: message="Из сундука выпало: +250 очков!"; break;
+                                    case 3: message="Из сундука выпало: +3 хода!"; break;
+                                    default: message="Сундук открыт!"; break;
+                                }
+                            } 
                         } else if(mx>=LEFT+190 && mx<LEFT+370) {
                             game.skipChest(pendingChest.x,pendingChest.y);
                             message="Сундук оставлен закрытым."; 
@@ -217,9 +352,24 @@ int main() {
                     continue;
                 }
 
-                if(tile.bonus==BOMB) {
-                    if(game.useBomb(x,y)) message="Бомба активирована!"; 
+                // Бомба: первый щелчок выделяет её. Второй щелчок
+                // по ней активирует на месте, по соседней клетке —
+                // перемещает бомбу и сразу взрывает её там.
+                if(selected.x>=0 && game.getTile(selected.x,selected.y).bonus==BOMB) {
+                    if(selected.x==x && selected.y==y) {
+                        if(game.useBomb(x,y)) message="Бомба активирована!";
+                        else message="Не удалось активировать бомбу.";
+                    } else if(game.moveBomb(selected.x,selected.y,x,y)) {
+                        message="Бомба перемещена и взорвалась!";
+                    } else {
+                        message="Бомбу можно переместить только на соседнюю клетку.";
+                    }
                     selected={-1,-1};
+                    continue;
+                }
+                if(tile.bonus==BOMB) {
+                    selected={x,y};
+                    message="Бомба выбрана: нажми на неё ещё раз для взрыва или на соседнюю клетку для перемещения и взрыва.";
                     continue;
                 }
                 if(tile.bonus==HAMMER) {
@@ -249,25 +399,63 @@ int main() {
         }
 
         window.clear(sf::Color(24,28,42));
+
+        if(!gameStarted) {
+            drawCenteredText(window,font,"ТРИ В ДИАГОНАЛЬ",WIDTH/2.f,125,31);
+            if(levelSelectOpen) {
+                drawCenteredText(window,font,"ВЫБЕРИ УРОВЕНЬ",WIDTH/2.f,195,23);
+                drawButton(window,font,44,245,145,54,"УРОВЕНЬ 1",
+                           selectedLevel==0 ? sf::Color(55,155,100) : sf::Color(55,105,80));
+                drawButton(window,font,211,245,145,54,"УРОВЕНЬ 2",
+                           selectedLevel==1 ? sf::Color(75,135,190) : sf::Color(55,85,120));
+                drawButton(window,font,378,245,145,54,"УРОВЕНЬ 3",
+                           selectedLevel==2 ? sf::Color(145,105,180) : sf::Color(95,75,120));
+                drawButton(window,font,127,310,145,54,"УРОВЕНЬ 4",
+                           selectedLevel==3 ? sf::Color(190,125,65) : sf::Color(115,80,55));
+                drawButton(window,font,294,310,145,54,"УРОВЕНЬ 5",
+                           selectedLevel==4 ? sf::Color(175,85,135) : sf::Color(105,65,90));
+
+                if(selectedLevel>=0) {
+                    const char* colorNames[5]={"красных","синих","зелёных","жёлтых","фиолетовых"};
+                    drawCenteredText(window,font,"ЦЕЛИ УРОВНЯ",WIDTH/2.f,385,17,
+                                     sf::Color(245,220,145));
+                    int goalLine=0;
+                    for(int color=0;color<5;color++) {
+                        int amount=game.getLevelColorTarget(selectedLevel,color);
+                        if(amount>0) {
+                            drawCenteredText(window,font,"Собрать "+std::to_string(amount)+" "+colorNames[color]+" фишек",
+                                             WIDTH/2.f,412.f+goalLine*23.f,15,tileColors[color]);
+                            goalLine++;
+                        }
+                    }
+                    drawCenteredText(window,font,"Количество ходов: "+
+                                     std::to_string(game.getLevelMoves(selectedLevel)),
+                                     WIDTH/2.f,462,14,sf::Color(205,215,235));
+                    drawButton(window,font,144,480,280,52,"НАЧАТЬ ИГРУ",
+                               sf::Color(55,135,90));
+                } else {
+                    drawCenteredText(window,font,"Выбери уровень, чтобы увидеть его цель",
+                                     WIDTH/2.f,420,14,sf::Color(205,215,235));
+                }
+                drawButton(window,font,144,545,280,48,"НАЗАД",
+                           sf::Color(85,90,115));
+            } else {
+                drawCenteredText(window,font,"Собирай комбинации и проходи уровни!",
+                                 WIDTH/2.f,185,15,sf::Color(205,215,235));
+                drawButton(window,font,144,245,280,52,"НАЧАТЬ ИГРУ",
+                           sf::Color(55,135,90));
+                drawButton(window,font,144,315,280,52,"НАСТРОЙКИ",
+                           sf::Color(65,85,130));
+                drawButton(window,font,144,385,280,52,"ВЫХОД",
+                           sf::Color(130,70,75));
+            }
+        } else {
         drawText(window,font,"ТРИ В ДИАГОНАЛЬ",LEFT,10,27);
 
-        sf::RectangleShape settingsButton({155.f,31.f});
-        settingsButton.setPosition({390.f,8.f});
-        settingsButton.setFillColor(sf::Color(65,75,105));
-        settingsButton.setOutlineThickness(1.f);
-        settingsButton.setOutlineColor(sf::Color(130,145,180));
-        window.draw(settingsButton);
-        std::string settingsLabel = "НАСТРОЙКИ";
-        sf::Text settingsText(font, sf::String::fromUtf8(
-            settingsLabel.begin(), settingsLabel.end()), 13);
-        settingsText.setFillColor(sf::Color::White);
-        const sf::FloatRect bounds = settingsText.getLocalBounds();
-        settingsText.setOrigin({
-            bounds.position.x + bounds.size.x / 2.f,
-            bounds.position.y + bounds.size.y / 2.f
-        });
-        settingsText.setPosition({467.5f, 23.5f});
-        window.draw(settingsText);
+        drawButton(window,font,335,8,110,31,"НАСТРОЙКИ",
+                   sf::Color(65,75,105));
+        drawButton(window,font,455,8,90,31,"В МЕНЮ",
+                   sf::Color(85,90,115));
 
         std::ostringstream stats1;
         stats1<<"Уровень: "<<game.getLevel()
@@ -275,9 +463,14 @@ int main() {
               <<"    Очки: "<<game.getScore();
         drawText(window,font,stats1.str(),LEFT,48,15,sf::Color(220,225,240));
 
+        const char* shortColors[5]={"К","С","З","Ж","Ф"};
         std::ostringstream stats2;
-        stats2<<"Цель: "<<game.getCollected()<<"/"<<game.getTarget()
-              <<"    Сундук: 5 фишек подряд";
+        stats2<<"Цель: ";
+        for(int color=0;color<5;color++) {
+            int target=game.getColorTarget(color);
+            if(target>0) stats2<<shortColors[color]<<" "<<std::min(game.getCollectedColor(color),target)<<"/"<<target<<"   ";
+        }
+        stats2<<"Сундук: 5 фишек подряд";
         drawText(window,font,stats2.str(),LEFT,71,15,sf::Color(220,225,240));
 
         if(chestChoice) {
@@ -354,11 +547,19 @@ int main() {
             std::string result=game.isWon() ? "УРОВЕНЬ ПРОЙДЕН!" : "ИГРА ОКОНЧЕНА";
             drawText(window,font,result,WIDTH/2-145,HEIGHT/2-25,30);
 
-            std::string hint=game.getLevel()<3 ?
-                "N — следующий уровень, R — начать заново" :
-                "R — начать уровень заново";
-            drawText(window,font,hint,WIDTH/2-190,HEIGHT/2+20,17,
-                     sf::Color(245,220,145));
+            if(game.isWon()) {
+                if(game.getLevel()<5)
+                    drawButton(window,font,84,350,400,48,"СЛЕДУЮЩИЙ УРОВЕНЬ",
+                               sf::Color(55,135,90));
+                else
+                    drawText(window,font,"ПОЗДРАВЛЯЕМ! ВСЕ УРОВНИ ПРОЙДЕНЫ",48,350,16,
+                             sf::Color(245,220,145));
+            } else {
+                drawButton(window,font,84,350,400,48,"НАЧАТЬ ЗАНОВО",
+                           sf::Color(65,105,145));
+            }
+            drawButton(window,font,84,410,400,48,"В ГЛАВНОЕ МЕНЮ",
+                       sf::Color(85,90,115));
         }
 
         if(settingsOpen) {
@@ -413,6 +614,35 @@ int main() {
             window.draw(backButton);
             drawText(window,font,"НАЗАД",358,380,15);
 
+            drawText(window,font,"Esc — закрыть настройки",155,425,13,
+                     sf::Color(190,200,220));
+        }
+        } // конец игрового экрана
+
+        // Настройки доступны как из главного меню, так и во время игры.
+        if(settingsOpen && !gameStarted) {
+            sf::RectangleShape shade({static_cast<float>(WIDTH),static_cast<float>(HEIGHT)});
+            shade.setFillColor(sf::Color(0,0,0,190));
+            window.draw(shade);
+            sf::RectangleShape panel({480.f,270.f});
+            panel.setPosition({44.f,175.f});
+            panel.setFillColor(sf::Color(38,45,68));
+            panel.setOutlineThickness(2.f);
+            panel.setOutlineColor(sf::Color(125,145,190));
+            window.draw(panel);
+            drawText(window,font,"НАСТРОЙКИ",190,190,25);
+            drawText(window,font,"Разрешение окна:",85,235,17);
+            drawButton(window,font,95,260,60,42,"<",sf::Color(75,90,125));
+            const Resolution selectedResolution=resolutions[resolutionIndex];
+            std::string resolutionText=std::to_string(selectedResolution.width)+" x "+
+                                       std::to_string(selectedResolution.height);
+            drawText(window,font,resolutionText,205,269,19);
+            drawButton(window,font,415,260,60,42,">",sf::Color(75,90,125));
+            drawButton(window,font,85,310,400,40,
+                       settingsFullscreen ? "[X] Полноэкранный режим" : "[ ] Полноэкранный режим",
+                       sf::Color(55,65,92));
+            drawButton(window,font,85,370,180,42,"ПРИМЕНИТЬ",sf::Color(55,135,90));
+            drawButton(window,font,300,370,185,42,"НАЗАД",sf::Color(85,90,115));
             drawText(window,font,"Esc — закрыть настройки",155,425,13,
                      sf::Color(190,200,220));
         }
