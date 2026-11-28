@@ -1,0 +1,3 @@
+/Users/mchu/Desktop/three_diagonaly_staged_move/build/CMakeFiles/three_diagonaly.dir
+/Users/mchu/Desktop/three_diagonaly_staged_move/build/CMakeFiles/edit_cache.dir
+/Users/mchu/Desktop/three_diagonaly_staged_move/build/CMakeFiles/rebuild_cache.dir
