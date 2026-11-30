@@ -1325,33 +1325,32 @@ else {
 
             // Chest clicks take priority over an already-selected gem, so the
             // discovery sound always plays when the chest itself is clicked.
-            if (tile.bonus == CHEST) {
+            // Если сначала выбрана бомба, клик по сундуку должен пройти
+            // в общую логику обмена: moveBomb() переместит бомбу на клетку
+            // сундука и сразу активирует её. Во всех остальных случаях
+            // сундук обрабатывается как обычно.
+            if (tile.bonus == CHEST && selected.x < 0) {
+
+    // Если выбран другой бонус — только снимаем выделение.
+    if (selected.x != -1 && selected.y != -1) {
+        selected = {-1,-1};
+        brushColorChoice = false;
+        brushTargetX = brushTargetY = -1;
+
+        message = "Выделение бонуса снято.";
+        continue;
+    }
+
+    // Если бонус не выбран — открываем сундук.
     if (chestFoundLoaded) {
         chestFoundSound.stop();
         chestFoundSound.play();
     }
 
-    // Снимаем выделение любого ранее выбранного бонуса.
     selected = {-1,-1};
-    brushColorChoice = false;
-    brushTargetX = brushTargetY = -1;
-
     pendingChest = {x,y};
     chestChoice = true;
     chestFlyClock.restart();
-    continue;
-}
-
-            // Hammer selection has priority over an already selected ordinary tile.
-            // No sound here: the impact sound belongs to the successful removal action.
-           if (tile.bonus == HAMMER) {
-    if (selected == sf::Vector2i{x,y}) {
-        selected = {-1,-1};
-        message = "Выделение молотка снято.";
-    } else {
-        selected = {x,y};
-        message = "Выбери фишку, которую нужно разбить.";
-    }
     continue;
 }
 
@@ -1399,6 +1398,17 @@ else {
                     message = "Бомба перемещена и активирована!";
                 } else {
                     message = "Бомбу можно переместить только на соседнюю клетку.";
+                }
+            } else if (selectedBonus == NONE && tile.bonus == HAMMER) {
+                // Если сначала выбрана обычная фишка, клик по молотку
+                // означает обычный обмен. Молоток не активируется; Game
+                // засчитает обмен только если перемещённая фишка создаёт матч.
+                if (game.swapTiles(selected.x,selected.y,x,y)) {
+                    beginBoardAnimation(before);
+                    resolveSwapAfterAnimation = true;
+                    message = "Фишка и молоток меняются местами.";
+                } else {
+                    message = "Обмен с молотком возможен, только если фишка создаёт комбинацию.";
                 }
             } else if (selectedBonus == HAMMER) {
                 if (game.useHammer(selected.x,selected.y,x,y)) {

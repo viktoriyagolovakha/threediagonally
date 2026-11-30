@@ -95,14 +95,16 @@ private:
     int pendingBrushX = 0, pendingBrushY = 0;
     int pendingRewardX = 0, pendingRewardY = 0;
     int pendingSwapX = 0, pendingSwapY = 0;
+    bool pendingSwapRequireCell = false;
+    int pendingSwapMatchX = 0, pendingSwapMatchY = 0;
 
     int randomColor();
     Tile makeTile(int color, Bonus bonus = NONE);
     bool canPlay() const;
     bool inside(int x,int y) const;
-    bool sameColor(int x1,int y1,int x2,int y2) const;
+    bool sameColor(int x1,int y1,int x2,int y2, std::uint64_t matchableBonusId = 0) const;
     void addCell(std::vector<Pos>& cells,int x,int y) const;
-    std::vector<Match> findMatches() const;
+    std::vector<Match> findMatches(std::uint64_t matchableBonusId = 0) const;
     void processMatches(const std::vector<Match>& matches,int rewardX,int rewardY);
     void gravity();
     void settle();

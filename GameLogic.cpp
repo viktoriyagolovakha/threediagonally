@@ -35,12 +35,13 @@ bool Game::canPlay() const {
     return !won && !lost && moves > 0 && !pendingSwap && !pendingBrush && !pendingCascadeCheck;
 }
 
-bool Game::sameColor(int x1,int y1,int x2,int y2) const {
-    return inside(x1,y1) && inside(x2,y2) &&
-        board[y1][x1].color>=0 &&
-        board[y1][x1].color==board[y2][x2].color &&
-        board[y1][x1].bonus==NONE &&
-        board[y2][x2].bonus==NONE;
+bool Game::sameColor(int x1,int y1,int x2,int y2, std::uint64_t matchableBonusId) const {
+    if (!inside(x1,y1) || !inside(x2,y2)) return false;
+    const Tile& a = board[y1][x1];
+    const Tile& b = board[y2][x2];
+    const bool aCanMatch = a.bonus == NONE || (matchableBonusId != 0 && a.id == matchableBonusId);
+    const bool bCanMatch = b.bonus == NONE || (matchableBonusId != 0 && b.id == matchableBonusId);
+    return a.color >= 0 && a.color == b.color && aCanMatch && bCanMatch;
 }
 
 void Game::addCell(std::vector<Pos>& cells,int x,int y) const {
@@ -54,6 +55,7 @@ void Game::startLevel(int level) {
     currentLevel=level;
     pendingSwap=false;
     pendingSwapValid=false;
+    pendingSwapRequireCell=false;
     pendingBrush=false;
     pendingCascadeCheck=false;
     bonusCreations.clear();
@@ -85,18 +87,18 @@ int Game::getLevelTarget(int level) const {
     return total;
 }
 
-std::vector<Game::Match> Game::findMatches() const {
+std::vector<Game::Match> Game::findMatches(std::uint64_t matchableBonusId) const {
     std::vector<Match> result;
 
     // Диагональные тройки в обоих направлениях.
     for(int y=0;y<ROWS;y++) for(int x=0;x<COLS;x++) {
         if(x+2<COLS && y+2<ROWS &&
-           sameColor(x,y,x+1,y+1) && sameColor(x,y,x+2,y+2)) {
+           sameColor(x,y,x+1,y+1, matchableBonusId) && sameColor(x,y,x+2,y+2, matchableBonusId)) {
             Match m; m.cells={{x,y},{x+1,y+1},{x+2,y+2}};
             result.push_back(m);
         }
         if(x+2<COLS && y-2>=0 &&
-           sameColor(x,y,x+1,y-1) && sameColor(x,y,x+2,y-2)) {
+           sameColor(x,y,x+1,y-1, matchableBonusId) && sameColor(x,y,x+2,y-2, matchableBonusId)) {
             Match m; m.cells={{x,y},{x+1,y-1},{x+2,y-2}};
             result.push_back(m);
         }
@@ -104,8 +106,8 @@ std::vector<Game::Match> Game::findMatches() const {
 
     // Квадрат 2x2 -> бомба.
     for(int y=0;y<ROWS-1;y++) for(int x=0;x<COLS-1;x++) {
-        if(sameColor(x,y,x+1,y) && sameColor(x,y,x,y+1) &&
-           sameColor(x,y,x+1,y+1)) {
+        if(sameColor(x,y,x+1,y, matchableBonusId) && sameColor(x,y,x,y+1, matchableBonusId) &&
+           sameColor(x,y,x+1,y+1, matchableBonusId)) {
             Match m; m.reward=BOMB;
             m.cells={{x,y},{x+1,y},{x,y+1},{x+1,y+1}};
             result.push_back(m);
@@ -116,17 +118,17 @@ std::vector<Game::Match> Game::findMatches() const {
     // Горизонтальные и вертикальные четвёрки молоток больше не создают.
     for(int y=0;y<ROWS;y++) for(int x=0;x<COLS;x++) {
         if(x+3<COLS && y+3<ROWS &&
-           sameColor(x,y,x+1,y+1) &&
-           sameColor(x,y,x+2,y+2) &&
-           sameColor(x,y,x+3,y+3)) {
+           sameColor(x,y,x+1,y+1, matchableBonusId) &&
+           sameColor(x,y,x+2,y+2, matchableBonusId) &&
+           sameColor(x,y,x+3,y+3, matchableBonusId)) {
             Match m; m.reward=HAMMER;
             for(int i=0;i<4;i++) m.cells.push_back({x+i,y+i});
             result.push_back(m);
         }
         if(x+3<COLS && y-3>=0 &&
-           sameColor(x,y,x+1,y-1) &&
-           sameColor(x,y,x+2,y-2) &&
-           sameColor(x,y,x+3,y-3)) {
+           sameColor(x,y,x+1,y-1, matchableBonusId) &&
+           sameColor(x,y,x+2,y-2, matchableBonusId) &&
+           sameColor(x,y,x+3,y-3, matchableBonusId)) {
             Match m; m.reward=HAMMER;
             for(int i=0;i<4;i++) m.cells.push_back({x+i,y-i});
             result.push_back(m);
@@ -135,10 +137,10 @@ std::vector<Game::Match> Game::findMatches() const {
 
     // Г-образная комбинация 3x3: две стороны по три клетки, общая угловая клетка одна.
     for(int y=0;y<ROWS;y++) for(int x=0;x<COLS;x++) {
-        if(x+2<COLS && y+2<ROWS && sameColor(x,y,x+1,y) && sameColor(x,y,x+2,y) && sameColor(x,y,x,y+1) && sameColor(x,y,x,y+2)) { Match m; m.reward=BRUSH; m.cells={{x,y},{x+1,y},{x+2,y},{x,y+1},{x,y+2}}; result.push_back(m); }
-        if(x-2>=0 && y+2<ROWS && sameColor(x,y,x-1,y) && sameColor(x,y,x-2,y) && sameColor(x,y,x,y+1) && sameColor(x,y,x,y+2)) { Match m; m.reward=BRUSH; m.cells={{x,y},{x-1,y},{x-2,y},{x,y+1},{x,y+2}}; result.push_back(m); }
-        if(x+2<COLS && y-2>=0 && sameColor(x,y,x+1,y) && sameColor(x,y,x+2,y) && sameColor(x,y,x,y-1) && sameColor(x,y,x,y-2)) { Match m; m.reward=BRUSH; m.cells={{x,y},{x+1,y},{x+2,y},{x,y-1},{x,y-2}}; result.push_back(m); }
-        if(x-2>=0 && y-2>=0 && sameColor(x,y,x-1,y) && sameColor(x,y,x-2,y) && sameColor(x,y,x,y-1) && sameColor(x,y,x,y-2)) { Match m; m.reward=BRUSH; m.cells={{x,y},{x-1,y},{x-2,y},{x,y-1},{x,y-2}}; result.push_back(m); }
+        if(x+2<COLS && y+2<ROWS && sameColor(x,y,x+1,y, matchableBonusId) && sameColor(x,y,x+2,y, matchableBonusId) && sameColor(x,y,x,y+1, matchableBonusId) && sameColor(x,y,x,y+2, matchableBonusId)) { Match m; m.reward=BRUSH; m.cells={{x,y},{x+1,y},{x+2,y},{x,y+1},{x,y+2}}; result.push_back(m); }
+        if(x-2>=0 && y+2<ROWS && sameColor(x,y,x-1,y, matchableBonusId) && sameColor(x,y,x-2,y, matchableBonusId) && sameColor(x,y,x,y+1, matchableBonusId) && sameColor(x,y,x,y+2, matchableBonusId)) { Match m; m.reward=BRUSH; m.cells={{x,y},{x-1,y},{x-2,y},{x,y+1},{x,y+2}}; result.push_back(m); }
+        if(x+2<COLS && y-2>=0 && sameColor(x,y,x+1,y, matchableBonusId) && sameColor(x,y,x+2,y, matchableBonusId) && sameColor(x,y,x,y-1, matchableBonusId) && sameColor(x,y,x,y-2, matchableBonusId)) { Match m; m.reward=BRUSH; m.cells={{x,y},{x+1,y},{x+2,y},{x,y-1},{x,y-2}}; result.push_back(m); }
+        if(x-2>=0 && y-2>=0 && sameColor(x,y,x-1,y, matchableBonusId) && sameColor(x,y,x-2,y, matchableBonusId) && sameColor(x,y,x,y-1, matchableBonusId) && sameColor(x,y,x,y-2, matchableBonusId)) { Match m; m.reward=BRUSH; m.cells={{x,y},{x-1,y},{x-2,y},{x,y-1},{x,y-2}}; result.push_back(m); }
     }
 
     // Пять одинаковых фишек подряд в любом направлении -> сундук.
@@ -150,7 +152,7 @@ std::vector<Game::Match> Game::findMatches() const {
             if(!inside(endX,endY)) continue;
             bool ok=true;
             for(int i=1;i<5;i++)
-                if(!sameColor(x,y,x+i*dx,y+i*dy)) ok=false;
+                if(!sameColor(x,y,x+i*dx,y+i*dy, matchableBonusId)) ok=false;
             if(ok) {
                 Match m; m.reward=CHEST;
                 for(int i=0;i<5;i++) m.cells.push_back({x+i*dx,y+i*dy});
@@ -271,10 +273,31 @@ bool Game::swapTiles(int x1,int y1,int x2,int y2) {
     if(std::abs(x1-x2)+std::abs(y1-y2)!=1) return false;
 
     bonusCreations.clear();
+    // При обмене обычной фишки с молотком/сундуком проверяем именно
+    // обычную фишку в её новой клетке. Сам бонус не становится участником
+    // комбинации только потому, что его передвинули.
+    const Tile& first = board[y1][x1];
+    const Tile& second = board[y2][x2];
+    pendingSwapRequireCell = false;
+    if ((first.bonus == HAMMER || first.bonus == CHEST) && second.bonus == NONE) {
+        pendingSwapRequireCell = true;
+        pendingSwapMatchX = x1; // обычная фишка переедет сюда
+        pendingSwapMatchY = y1;
+    } else if ((second.bonus == HAMMER || second.bonus == CHEST) && first.bonus == NONE) {
+        pendingSwapRequireCell = true;
+        pendingSwapMatchX = x2; // обычная фишка переедет сюда
+        pendingSwapMatchY = y2;
+    }
+
     std::swap(board[y1][x1],board[y2][x2]);
-    // A swap involving a bonus is allowed only if it creates a match.
-    // The bonus is only repositioned by the swap; it is not activated.
-    pendingSwapValid = !findMatches().empty();
+    auto candidateMatches = findMatches();
+    if (pendingSwapRequireCell) {
+        candidateMatches.erase(
+            std::remove_if(candidateMatches.begin(), candidateMatches.end(), [this](const Match& match) {
+                return std::find(match.cells.begin(), match.cells.end(), Pos{pendingSwapMatchX, pendingSwapMatchY}) == match.cells.end();
+            }), candidateMatches.end());
+    }
+    pendingSwapValid = !candidateMatches.empty();
     if (pendingSwapValid) --moves;
     pendingSwap = true;
     pendingSwapX = x1;
@@ -290,11 +313,19 @@ bool Game::resolvePendingSwap() {
     if (!pendingSwapValid) {
         std::swap(board[pendingRewardY][pendingRewardX], board[pendingSwapY][pendingSwapX]);
         pendingSwapValid = false;
+        pendingSwapRequireCell = false;
         checkGameState();
         return false;
     }
     pendingSwapValid = false;
     auto matches = findMatches();
+    if (pendingSwapRequireCell) {
+        matches.erase(
+            std::remove_if(matches.begin(), matches.end(), [this](const Match& match) {
+                return std::find(match.cells.begin(), match.cells.end(), Pos{pendingSwapMatchX, pendingSwapMatchY}) == match.cells.end();
+            }), matches.end());
+    }
+    pendingSwapRequireCell = false;
     if (!matches.empty()) {
         processMatches(matches, pendingRewardX, pendingRewardY);
         settle();
