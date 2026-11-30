@@ -1,6 +1,16 @@
 #include "GameLogic.h"
 
-Game::Game() : rng(static_cast<unsigned>(std::time(nullptr))) {
+namespace {
+std::mt19937 makeBoardGenerator() {
+    std::random_device entropy;
+    std::array<std::random_device::result_type, 8> seeds{};
+    std::generate(seeds.begin(), seeds.end(), [&entropy] { return entropy(); });
+    std::seed_seq seed(seeds.begin(), seeds.end());
+    return std::mt19937(seed);
+}
+}
+
+Game::Game() : rng(makeBoardGenerator()) {
     startLevel(0);
 }
 
@@ -8,8 +18,21 @@ int Game::randomColor() {
     return std::uniform_int_distribution<int>(0,4)(rng);
 }
 
+Tile Game::makeTile(int color, Bonus bonus) {
+    return Tile{color, bonus, nextTileId++};
+}
+
 bool Game::inside(int x,int y) const {
     return x>=0 && x<COLS && y>=0 && y<ROWS;
+}
+
+const Tile& Game::getTile(int x, int y) const {
+    static constexpr Tile empty{};
+    return inside(x, y) ? board[y][x] : empty;
+}
+
+bool Game::canPlay() const {
+    return !won && !lost && moves > 0 && !pendingSwap && !pendingBrush && !pendingCascadeCheck;
 }
 
 bool Game::sameColor(int x1,int y1,int x2,int y2) const {
@@ -29,6 +52,11 @@ void Game::addCell(std::vector<Pos>& cells,int x,int y) const {
 void Game::startLevel(int level) {
     if(level<0 || level>=static_cast<int>(levels.size())) return;
     currentLevel=level;
+    pendingSwap=false;
+    pendingSwapValid=false;
+    pendingBrush=false;
+    pendingCascadeCheck=false;
+    bonusCreations.clear();
     moves=levels[level].moves;
     score=collected=0;
     collectedByColor.fill(0);
@@ -40,7 +68,7 @@ void Game::startLevel(int level) {
     do {
         for(int y=0;y<ROWS;y++)
             for(int x=0;x<COLS;x++)
-                board[y][x]={randomColor(),NONE};
+                board[y][x]=makeTile(randomColor(),NONE);
     } while(!findMatches().empty());
 }
 
@@ -84,18 +112,23 @@ std::vector<Game::Match> Game::findMatches() const {
         }
     }
 
-    // Четыре подряд -> молоток.
+    // Четыре одинаковые фишки по диагонали -> молоток.
+    // Горизонтальные и вертикальные четвёрки молоток больше не создают.
     for(int y=0;y<ROWS;y++) for(int x=0;x<COLS;x++) {
-        if(x+3<COLS && sameColor(x,y,x+1,y) &&
-           sameColor(x,y,x+2,y) && sameColor(x,y,x+3,y)) {
+        if(x+3<COLS && y+3<ROWS &&
+           sameColor(x,y,x+1,y+1) &&
+           sameColor(x,y,x+2,y+2) &&
+           sameColor(x,y,x+3,y+3)) {
             Match m; m.reward=HAMMER;
-            for(int i=0;i<4;i++) m.cells.push_back({x+i,y});
+            for(int i=0;i<4;i++) m.cells.push_back({x+i,y+i});
             result.push_back(m);
         }
-        if(y+3<ROWS && sameColor(x,y,x,y+1) &&
-           sameColor(x,y,x,y+2) && sameColor(x,y,x,y+3)) {
+        if(x+3<COLS && y-3>=0 &&
+           sameColor(x,y,x+1,y-1) &&
+           sameColor(x,y,x+2,y-2) &&
+           sameColor(x,y,x+3,y-3)) {
             Match m; m.reward=HAMMER;
-            for(int i=0;i<4;i++) m.cells.push_back({x,y+i});
+            for(int i=0;i<4;i++) m.cells.push_back({x+i,y-i});
             result.push_back(m);
         }
     }
@@ -130,30 +163,60 @@ std::vector<Game::Match> Game::findMatches() const {
 
 void Game::processMatches(const std::vector<Match>& matches,int rewardX,int rewardY) {
     std::vector<Pos> cells;
-    bool bomb=false, hammer=false, brush=false, chest=false;
+    const Match* bonusMatch = nullptr;
 
-    for(const auto& m:matches) {
-        bomb |= m.reward==BOMB;
-        hammer |= m.reward==HAMMER;
-        brush |= m.reward==BRUSH;
-        chest |= m.reward==CHEST;
-        for(auto [x,y]:m.cells) addCell(cells,x,y);
+    // Обрабатываем одну бонусную комбинацию за волну: соседние фишки,
+    // не входящие в её точную форму, остаются на поле.
+    auto priority = [](Bonus bonus) {
+        switch (bonus) {
+            case CHEST: return 5;
+            case BRUSH: return 4;
+            case BOMB: return 3;
+            case HAMMER: return 2;
+            default: return 0;
+        }
+    };
+    for (const auto& match : matches) {
+        if (match.reward == NONE || match.cells.empty()) continue;
+        if (!bonusMatch || priority(match.reward) > priority(bonusMatch->reward))
+            bonusMatch = &match;
     }
 
-    Bonus reward = chest ? CHEST : (bomb ? BOMB : (hammer ? HAMMER : (brush ? BRUSH : NONE)));
+    Bonus reward = bonusMatch ? bonusMatch->reward : NONE;
+    if (bonusMatch) {
+        for (auto [x,y] : bonusMatch->cells)
+            addCell(cells, x, y);
+        rewardX = bonusMatch->cells.back().first;
+        rewardY = bonusMatch->cells.back().second;
+    } else {
+        for (const auto& match : matches)
+            for (auto [x,y] : match.cells)
+                addCell(cells, x, y);
+    }
 
-    for(auto [x,y]:cells) {
-        int c=board[y][x].color;
-        if(c>=0) {
+    std::vector<std::uint64_t> sourceIds;
+    if (bonusMatch) {
+        for (auto [x,y] : bonusMatch->cells) {
+            const auto id = board[y][x].id;
+            if (std::find(sourceIds.begin(), sourceIds.end(), id) == sourceIds.end())
+                sourceIds.push_back(id);
+        }
+    }
+
+    for (auto [x,y] : cells) {
+        int c = board[y][x].color;
+        if (c >= 0) {
             collected++;
             collectedByColor[c]++;
-            score+=10;
+            score += 10;
         }
-        board[y][x]={-1,NONE};
+        board[y][x] = Tile{};
     }
 
-    if(reward!=NONE && inside(rewardX,rewardY))
-        board[rewardY][rewardX]={randomColor(),reward};
+    if (reward != NONE && inside(rewardX,rewardY)) {
+        board[rewardY][rewardX] = makeTile(randomColor(), reward);
+        bonusCreations.push_back({board[rewardY][rewardX].id, std::move(sourceIds)});
+    }
 }
 
 void Game::gravity() {
@@ -165,19 +228,33 @@ void Game::gravity() {
                 --write;
             }
         }
-        while(write>=0) board[write--][x]={randomColor(),NONE};
+        while(write>=0) board[write--][x]=makeTile(randomColor(),NONE);
     }
 }
 
 void Game::settle() {
+    // Update the logical board by one gravity step only. Match detection is
+    // deliberately deferred until the interface finishes animating this fall.
     gravity();
-    for(int i=0;i<30;i++) {
-        auto matches=findMatches();
-        if(matches.empty()) break;
-        processMatches(matches,COLS/2,0);
-        gravity();
+    pendingCascadeCheck = true;
+}
+
+bool Game::resolvePendingMatches() {
+    if (!pendingCascadeCheck) return false;
+
+    pendingCascadeCheck = false;
+    const auto matches = findMatches();
+    if (matches.empty()) {
+        checkGameState();
+        return false;
     }
-    checkGameState();
+
+    processMatches(matches, COLS / 2, 0);
+    // Remove this wave, apply gravity once, then wait for its fall animation
+    // before checking for another cascade.
+    gravity();
+    pendingCascadeCheck = true;
+    return true;
 }
 
 void Game::checkGameState() {
@@ -189,24 +266,46 @@ void Game::checkGameState() {
 }
 
 bool Game::swapTiles(int x1,int y1,int x2,int y2) {
-    if(won || lost || moves<=0 || !inside(x1,y1) || !inside(x2,y2))
+    if(!canPlay() || !inside(x1,y1) || !inside(x2,y2))
         return false;
     if(std::abs(x1-x2)+std::abs(y1-y2)!=1) return false;
 
+    bonusCreations.clear();
     std::swap(board[y1][x1],board[y2][x2]);
-    auto matches=findMatches();
-    if(matches.empty()) {
-        std::swap(board[y1][x1],board[y2][x2]);
+    // A swap involving a bonus is allowed only if it creates a match.
+    // The bonus is only repositioned by the swap; it is not activated.
+    pendingSwapValid = !findMatches().empty();
+    if (pendingSwapValid) --moves;
+    pendingSwap = true;
+    pendingSwapX = x1;
+    pendingSwapY = y1;
+    pendingRewardX = x2;
+    pendingRewardY = y2;
+    return true;
+}
+
+bool Game::resolvePendingSwap() {
+    if (!pendingSwap) return false;
+    pendingSwap = false;
+    if (!pendingSwapValid) {
+        std::swap(board[pendingRewardY][pendingRewardX], board[pendingSwapY][pendingSwapX]);
+        pendingSwapValid = false;
+        checkGameState();
         return false;
     }
-    --moves;
-    processMatches(matches,x2,y2);
-    settle();
+    pendingSwapValid = false;
+    auto matches = findMatches();
+    if (!matches.empty()) {
+        processMatches(matches, pendingRewardX, pendingRewardY);
+        settle();
+    } else {
+        checkGameState();
+    }
     return true;
 }
 
 bool Game::useBomb(int x,int y) {
-    if(won || lost || moves<=0 || !inside(x,y) ||
+    if(!canPlay() || !inside(x,y) ||
        board[y][x].bonus!=BOMB) return false;
 
     --moves;
@@ -215,7 +314,7 @@ bool Game::useBomb(int x,int y) {
 }
 
 bool Game::moveBomb(int bombX,int bombY,int targetX,int targetY) {
-    if(won || lost || moves<=0 || !inside(bombX,bombY) ||
+    if(!canPlay() || !inside(bombX,bombY) ||
        !inside(targetX,targetY) || board[bombY][bombX].bonus!=BOMB ||
        std::abs(bombX-targetX)+std::abs(bombY-targetY)!=1) return false;
 
@@ -226,28 +325,49 @@ bool Game::moveBomb(int bombX,int bombY,int targetX,int targetY) {
 }
 
 void Game::detonateBomb(int x,int y) {
+    bonusCreations.clear();
+
     std::vector<Pos> cells;
+
     for(int i=-1;i<=1;i++) {
         if(inside(x+i,y)) addCell(cells,x+i,y);
         if(inside(x,y+i)) addCell(cells,x,y+i);
     }
+
     for(auto [cx,cy]:cells) {
-        int c=board[cy][cx].color;
-        if(c>=0) {
+
+        // Соседние бонусы не уничтожаем.
+        // Но активированную бомбу обязательно удаляем.
+        if(cx != x || cy != y) {
+            if(board[cy][cx].bonus != NONE) {
+                continue;
+            }
+        }
+
+        int c = board[cy][cx].color;
+
+        if(c >= 0) {
             collected++;
             collectedByColor[c]++;
-            score+=10;
+            score += 10;
         }
-        board[cy][cx]={-1,NONE};
+
+        // Удаляем клетку.
+        board[cy][cx] = Tile{};
     }
-    score+=50;
+
+    score += 50;
+
     settle();
 }
 
 bool Game::useHammer(int hx,int hy,int tx,int ty) {
-    if(won || lost || moves<=0 || !inside(hx,hy) ||
-       !inside(tx,ty) || board[hy][hx].bonus!=HAMMER) return false;
+    if(!canPlay() || !inside(hx,hy) || !inside(tx,ty) ||
+   (hx==tx && hy==ty) ||
+   board[hy][hx].bonus!=HAMMER ||
+   board[ty][tx].bonus!=NONE) return false;
 
+    bonusCreations.clear();
     --moves;
     int c=board[ty][tx].color;
     if(c>=0) {
@@ -255,39 +375,67 @@ bool Game::useHammer(int hx,int hy,int tx,int ty) {
         collectedByColor[c]++;
         score+=10;
     }
-    board[ty][tx]={-1,NONE};
-    board[hy][hx]={-1,NONE};
+    board[ty][tx]=Tile{};
+    board[hy][hx]=Tile{};
     settle();
     return true;
 }
 
 bool Game::useBrush(int bx,int by,int tx,int ty,int color) {
-    if(won || lost || moves<=0 || !inside(bx,by) || !inside(tx,ty) || (bx==tx && by==ty) || color<0 || color>4 || board[by][bx].bonus!=BRUSH || board[ty][tx].color<0) return false;
-    --moves; board[by][bx]={-1,NONE}; board[ty][tx].color=color;
-    auto matches=findMatches(); if(!matches.empty()) processMatches(matches,tx,ty);
-    settle(); return true;
+    if(!canPlay() || !inside(bx,by) || !inside(tx,ty) ||
+       (bx==tx && by==ty) || color<0 || color>4 ||
+       board[by][bx].bonus!=BRUSH || board[ty][tx].color<0 || board[ty][tx].bonus!=NONE) return false;
+    bonusCreations.clear();
+    --moves;
+    board[by][bx]=Tile{};
+    board[ty][tx].color=color;
+    pendingBrush=true;
+    pendingBrushX=tx;
+    pendingBrushY=ty;
+    return true;
+}
+
+bool Game::resolveBrush() {
+    if (!pendingBrush) return false;
+    pendingBrush=false;
+    auto matches=findMatches();
+    if(!matches.empty()) processMatches(matches,pendingBrushX,pendingBrushY);
+    settle();
+    return true;
 }
 
 bool Game::openChest(int x,int y) {
-    if(won || lost || moves<=0 || !inside(x,y) ||
+    if(!canPlay() || !inside(x,y) ||
        board[y][x].bonus!=CHEST) return false;
 
+    // Use the game's already-seeded generator. Creating a fresh random_device
+    // for every chest can throw on some systems and is unnecessary here.
+    const int reward = std::uniform_int_distribution<int>(0,5)(rng);
+    bonusCreations.clear();
     --moves;
-    board[y][x]={-1,NONE};
-    int r=std::uniform_int_distribution<int>(0,3)(rng);
-    lastChestReward=r;
-    switch(r) {
-        case 0: moves=std::max(0,moves-3); break;
-        case 1: score=std::max(0,score-100); break;
-        case 2: score+=250; break;
-        case 3: moves+=3; break;
+    board[y][x]=Tile{};
+    lastChestReward=reward;
+    switch(reward) {
+        case 0: moves=std::max(0,moves-1); break;
+        case 1: moves=std::max(0,moves-3); break;
+        case 2: score=std::max(0,score-100); break;
+        case 3: score+=250; break;
+        case 4: moves+=3; break;
+        case 5: moves+=1; break;
     }
     settle();
     return true;
 }
 
 bool Game::skipChest(int x,int y) {
-    return inside(x,y) && board[y][x].bonus==CHEST;
+    if (!canPlay() || !inside(x,y) || board[y][x].bonus!=CHEST) return false;
+
+    // The player declined the chest: remove it from the board without
+    // spending a move or granting/penalizing a reward.
+    bonusCreations.clear();
+    board[y][x]=Tile{};
+    settle();
+    return true;
 }
 
 bool Game::nextLevel() {
