@@ -22,9 +22,9 @@
 
 Для сборки понадобятся:
 
-- **Git** — https://git-scm.com/download/win
-- **Visual Studio 2022** (Community подойдёт) с компонентом **Разработка классических приложений на C++** — https://visualstudio.microsoft.com/ru/vs/community/
-- **CMake** — https://cmake.org/download/
+- **Git** 
+- **Visual Studio 2022** 
+- **CMake**
 
 При установке Visual Studio убедитесь, что выбрана рабочая нагрузка «Разработка классических приложений на C++» (Desktop development with C++). Она устанавливает компилятор MSVC и инструменты сборки.
 
